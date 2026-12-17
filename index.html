@@ -169,6 +169,8 @@ async function readGist(input) {
   const files = JSON.parse(await get("https://api.github.com/gists/" + gistId(input))).files;
   return (files["Kyshare_URL.txt"] ?? Object.values(files)[0]).content;
 }
+// A gist with no link in it is the PC saying why (the sharing app writes "Server not Active 🔴" there when it stops): show that text.
+class GistNote extends Error {}
 async function browse(keep, resolve) {
   let url;
   try {
@@ -185,6 +187,11 @@ async function browse(keep, resolve) {
       li.append(b); ul.append(li);
     });
   } catch (err) {
+    if (err instanceof GistNote) { // nothing to browse: drop the old listing so nobody taps a dead link
+      stack = []; entries = []; $("list").textContent = ""; $("bar").hidden = true; $("url").hidden = true;
+      $("showurl").textContent = "Show URL";
+      return status(err.message);
+    }
     // shortcut: a share page without CORS headers can't be listed from a web page, so the fallback is opening it in the browser; upgrade by adding Access-Control-Allow-Origin to KyShare
     const blocked = err instanceof TypeError && url;
     status("Error: " + (blocked ? "can't read that page from here (blocked by the server's CORS rule or offline)." : err.message), blocked ? url : null);
@@ -193,7 +200,10 @@ async function browse(keep, resolve) {
 function load() {
   const p = $("path").value.trim();
   store.set("gist", p);
-  browse(0, async () => withSlash(linkIn(await readGist(p))));
+  browse(0, async () => {
+    const text = await readGist(p);
+    try { return withSlash(linkIn(text)); } catch { throw new GistNote(text.trim() || "The gist is empty"); }
+  });
 }
 const goUp = () => { if (stack.length > 1) { const k = stack.length - 2, parent = stack[k]; browse(k, () => parent); } };
 
