@@ -72,6 +72,7 @@ a{color:var(--acc)}
   <button id="theme"></button>
   <div class="zoom"><span>Zoom <b id="zv"></b></span><button id="zm">−</button><button id="z0">0</button><button id="zp">+</button></div>
   <button id="adv">Advanced</button>
+  <input id="pw" type="password" placeholder="Password" autocomplete="off" hidden>
   <div id="cfg" hidden>
     <input id="path" placeholder="https://gist.github.com/user/xxxxxxxx  or just the gist id" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button id="paste">URL Paste</button>
@@ -211,8 +212,15 @@ function tap(e) {
   current = e; $("dtitle").textContent = e.name; $("dlg").showModal();
 }
 
-$("gear").onclick = () => { $("cfg").hidden = true; $("dset").showModal(); };
-$("adv").onclick = () => { $("cfg").hidden = !$("cfg").hidden; };
+// shortcut: the password sits in this file, so it only keeps casual users out; upgrade by moving the check to a server
+const ADV_PASS = "kyrus3";
+$("gear").onclick = () => { $("cfg").hidden = true; $("pw").hidden = true; $("pw").value = ""; $("adv").hidden = false; $("dset").showModal(); }; // settings always reopen locked
+$("adv").onclick = () => { $("adv").hidden = true; $("pw").hidden = false; $("pw").focus(); };
+$("pw").onkeydown = e => {
+  if (e.key !== "Enter") return;
+  if ($("pw").value === ADV_PASS) { $("pw").hidden = true; $("cfg").hidden = false; }
+  else { $("pw").value = ""; $("pw").placeholder = "Wrong password, try again"; } // no attempt limit
+};
 $("set-x").onclick = () => $("dset").close();
 $("load").onclick = load;
 $("showurl").onclick = () => {
