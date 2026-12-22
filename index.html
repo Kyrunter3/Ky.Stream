@@ -37,9 +37,9 @@ button:disabled{opacity:.4}
 #where:empty{display:none}
 #url{cursor:pointer;color:var(--acc);padding:4px 0}
 .box{display:flex;flex-direction:column;flex:1;min-height:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
-#bar{display:flex;gap:8px;margin:8px}
-#zip{margin-left:auto}
-#bar button{font-size:14px;padding:8px 12px}
+#bar{display:flex;flex-wrap:wrap-reverse;gap:8px;margin:8px} /* wrap-reverse: on a narrow phone the view button moves up, staying top right */
+#view{margin-left:auto}
+#bar button{font-size:14px;padding:8px 10px;white-space:nowrap}
 ul{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
 li{border-bottom:1px solid var(--line)}
 li:last-child{border-bottom:0}
@@ -51,6 +51,13 @@ dialog button{display:block;width:100%;margin-bottom:8px}
 .zoom span{flex:1}
 .zoom button{width:auto;margin:0;padding:6px 14px}
 dialog::backdrop{background:#0008}
+#list.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;padding:8px;align-content:start}
+.grid li{border:0;min-width:0}
+.grid li button{font-size:14px;padding:0;text-align:center}
+.art{display:flex;align-items:center;justify-content:center;aspect-ratio:2/3;margin-bottom:4px;background:var(--btn);border-radius:8px;overflow:hidden;font-size:44px}
+.art img{width:100%;height:100%;object-fit:cover}
+.art img.ico{object-fit:contain}
+.art.dir{background:none;border-radius:0}
 [hidden]{display:none!important}
 a{color:var(--acc)}
 </style>
@@ -63,7 +70,7 @@ a{color:var(--acc)}
 <div class="nav">
   <div id="where"></div>
   <div id="url" hidden></div>
-  <div class="box"><div id="bar" hidden><button id="back">← Back</button><button id="home">🏠 Home</button><button id="zip">Download Zip</button></div><ul id="list"></ul><ul id="res" hidden></ul></div>
+  <div class="box"><div id="bar" hidden><button id="back">← Back</button><button id="home">🏠 Home</button><button id="zip">Download Zip</button><button id="view"></button></div><ul id="list"></ul><ul id="res" hidden></ul></div>
 </div>
 <dialog id="dlg"><h2 id="dtitle"></h2>
   <button id="d-android" hidden>Play with…</button>
@@ -143,6 +150,19 @@ const IOS_APPS = [
   ["VLC", u => "vlc-x-callback://x-callback-url/stream?url=" + encodeURIComponent(u)]
 ];
 function safeDecode(s) { try { return decodeURIComponent(s); } catch { return s; } }
+// Movie title and year out of a release name, or null. The Greek title and edition words after the English one are dropped.
+const VIDEO = /\.(mkv|mp4|m4v|avi|mov|wmv|ts|m2ts|webm|mpe?g|iso)$/i;
+function movie(file) {
+  if (!VIDEO.test(file)) return null;
+  const s = file.replace(VIDEO, "").replace(/[._]+/g, " ");
+  if (/\bS\d{1,2} ?E\d{1,3}\b/i.test(s)) return null; // TV episode
+  const y = [...s.matchAll(/(?<![0-9a-z])(19|20)\d\d(?![0-9a-z])/gi)].filter(m => m.index > 0).pop(); // last one: "Blade Runner 2049 2017"
+  if (!y) return null;
+  const head = s.slice(0, y.index);
+  const clean = t => t.replace(/[\s\-–(\[]+$/, "").replace(/([\s\-]+(extended|unrated|remastered|theatrical|imax|director'?s cut|edition))+$/i, "").trim();
+  const title = clean(head.split(/--|[\u0370-\u03ff\u1f00-\u1fff]/)[0]) || clean(head);
+  return title ? { title, year: +y[0] } : null;
+}
 //#end
 
 const $ = id => document.getElementById(id);
@@ -179,6 +199,63 @@ async function readGist(input) {
 }
 // A gist with no link in it is the PC saying why (the sharing app writes "Server not Active 🔴" there when it stops): show that text.
 class GistNote extends Error {}
+// Thumbnails: posters from Cinemeta (Stremio's free movie database, no key), folder pictures from the .ico inside the folder.
+const art = new Map(); // key -> promise of an image address, "" = none
+const once = (key, find) => {
+  if (!art.has(key)) art.set(key, find().catch(() => { art.delete(key); return ""; }));
+  return art.get(key);
+};
+const plain = t => t.toLowerCase().replace(/[^a-z0-9]+/g, "");
+const poster = m => once(m.title + "|" + m.year, async () => {
+  const d = JSON.parse(await get("https://v3-cinemeta.strem.io/catalog/movie/top/search=" + encodeURIComponent(m.title) + ".json"));
+  const near = n => (d.metas || []).filter(x => Math.abs(parseInt(x.releaseInfo) - m.year) <= n); // wrong year = no poster rather than a wrong one
+  const hits = near(0).length ? near(0) : near(1);
+  return (hits.find(x => plain(x.name) === plain(m.title)) || hits[0])?.poster || "";
+});
+const folderIcon = url => once(url, async () => {
+  const html = await get(url); // KyShare names the icon in <link rel=icon>; other servers only list the file
+  const named = new DOMParser().parseFromString(html, "text/html").querySelector("link[rel=icon]")?.getAttribute("href");
+  return named ? new URL(named, url).href
+    : listing(url, html).find(e => !e.dir && /\.ico$/i.test(e.url.split("?")[0]))?.url.split("?")[0] || "";
+});
+
+// Only cards on screen are looked up, 4 at a time (KyShare can cap a viewer at 8 connections).
+const queue = []; let busy = 0;
+async function pump() {
+  if (busy >= 4 || !queue.length) return;
+  const { box, e } = queue.shift();
+  if (!box.isConnected) return pump(); // left that folder
+  busy++;
+  const m = !e.dir && movie(e.name), src = e.dir ? await folderIcon(e.url) : m ? await poster(m) : "";
+  if (src) await new Promise(done => {
+    const img = new Image();
+    img.alt = ""; if (e.dir) img.className = "ico";
+    img.onload = () => { box.replaceChildren(img); done(); };
+    img.onerror = done; img.src = src;
+  });
+  busy--; pump();
+}
+const seen = new IntersectionObserver(list => list.forEach(x => {
+  if (!x.isIntersecting) return;
+  seen.unobserve(x.target); queue.push({ box: x.target, e: x.target.entry }); pump();
+}), { rootMargin: "200px" });
+
+function render() {
+  const grid = store.get("view", "list") === "grid", ul = $("list");
+  $("view").textContent = grid ? "☰ List View" : "▦ Thumbnail View"; // the view a tap switches to
+  seen.disconnect(); queue.length = 0;
+  ul.textContent = ""; ul.classList.toggle("grid", grid);
+  entries.forEach(e => {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.textContent = (e.dir && !grid ? "\uD83D\uDCC1 " : "") + e.name; b.onclick = () => tap(e);
+    if (grid) {
+      const box = document.createElement("span");
+      box.className = e.dir ? "art dir" : "art"; box.textContent = e.dir ? "📁" : VIDEO.test(e.name) ? "🎬" : "📄"; box.entry = e;
+      b.prepend(box); seen.observe(box);
+    }
+    li.append(b); ul.append(li);
+  });
+}
 async function browse(keep, resolve) {
   let url;
   try {
@@ -186,15 +263,11 @@ async function browse(keep, resolve) {
     const html = await get(url);
     stack = stack.slice(0, keep); stack.push(url);
     closeSearch();
-    $("bar").hidden = stack.length < 2;
+    $("bar").hidden = false;
+    ["back", "home", "zip"].forEach(id => { $(id).hidden = stack.length < 2; });
     entries = listing(url, html);
     status(""); $("url").textContent = url;
-    const ul = $("list"); ul.textContent = "";
-    entries.forEach((e, i) => {
-      const li = document.createElement("li"), b = document.createElement("button");
-      b.textContent = (e.dir ? "\uD83D\uDCC1 " : "") + e.name; b.onclick = () => tap(e);
-      li.append(b); ul.append(li);
-    });
+    render();
   } catch (err) {
     if (err instanceof GistNote) { // nothing to browse: drop the old listing so nobody taps a dead link
       stack = []; entries = []; closeSearch(); $("list").textContent = ""; $("bar").hidden = true; $("url").hidden = true;
@@ -298,6 +371,7 @@ $("defpath").onclick = () => { $("path").value = defaultPath(); };
 $("setdef").onclick = () => { store.set("def_gist", $("path").value.trim()); status("Default saved"); };
 $("theme").onclick = () => { store.set("dark", store.get("dark", "1") === "1" ? "0" : "1"); applyTheme(); };
 $("back").onclick = goUp;
+$("view").onclick = () => { store.set("view", store.get("view", "list") === "grid" ? "list" : "grid"); render(); };
 $("home").onclick = () => { const home = stack[0]; browse(0, () => home); };
 $("d-path").onclick = pick("dlg", () => browse(stack.length, () => current.path));
 $("path").onkeydown = e => { if (e.key === "Enter") { $("dset").close(); load(); } };
