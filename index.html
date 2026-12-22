@@ -241,7 +241,7 @@ const seen = new IntersectionObserver(list => list.forEach(x => {
 }), { rootMargin: "200px" });
 
 function render() {
-  const grid = store.get("view", "list") === "grid", ul = $("list");
+  const grid = store.get("view", "grid") === "grid", ul = $("list");
   $("view").textContent = grid ? "☰ List View" : "▦ Thumbnail View"; // the view a tap switches to
   seen.disconnect(); queue.length = 0;
   ul.textContent = ""; ul.classList.toggle("grid", grid);
@@ -371,7 +371,7 @@ $("defpath").onclick = () => { $("path").value = defaultPath(); };
 $("setdef").onclick = () => { store.set("def_gist", $("path").value.trim()); status("Default saved"); };
 $("theme").onclick = () => { store.set("dark", store.get("dark", "1") === "1" ? "0" : "1"); applyTheme(); };
 $("back").onclick = goUp;
-$("view").onclick = () => { store.set("view", store.get("view", "list") === "grid" ? "list" : "grid"); render(); };
+$("view").onclick = () => { store.set("view", store.get("view", "grid") === "grid" ? "list" : "grid"); render(); };
 $("home").onclick = () => { const home = stack[0]; browse(0, () => home); };
 $("d-path").onclick = pick("dlg", () => browse(stack.length, () => current.path));
 $("path").onkeydown = e => { if (e.key === "Enter") { $("dset").close(); load(); } };
