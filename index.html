@@ -304,6 +304,24 @@ async function copy(text) {
   catch { const t = document.createElement("textarea"); t.value = text; document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
   status("Link copied");
 }
+// "[file name](download link)", shortened by KyShare when its 'Shorten Links' is ticked.
+async function copyLink({ name, url }) {
+  status("Copying link…");
+  let note = "Link copied";
+  const text = (async () => {
+    let link = url.split("?")[0] + "?dl";
+    try { // asked on the home address: a server without this answers with a page, not with the file
+      const d = JSON.parse(await get(stack[0] + "?short=" + encodeURIComponent(new URL(link).pathname)));
+      if (d.url) { link = d.url; note = "Short link copied"; }
+      if (d.error) note = "Full link copied (" + d.error + ")";
+    } catch {}
+    return "[" + name + "](" + link + ")";
+  })();
+  try { // handed over while the tap still counts: iPhone refuses a copy made after waiting
+    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then(t => new Blob([t], { type: "text/plain" })) })]);
+  } catch { await copy(await text); }
+  status(note);
+}
 async function pasteUrl() {
   let t = "";
   try { t = (await navigator.clipboard.readText()).trim(); } catch { t = (prompt("Paste the URL here") || "").trim(); }
@@ -400,7 +418,7 @@ $("d2-x").onclick = () => $("dlg2").close();
 // the listed link may already end in ?dl, so strip it: Open must stream, Download must download
 $("d-open").onclick = pick("dlg", () => window.open(current.url.split("?")[0], "_blank", "noopener"));
 $("d-dl").onclick = pick("dlg", () => { location.href = current.url.split("?")[0] + "?dl"; }); // ?dl makes the server send it as an attachment
-$("d-copy").onclick = pick("dlg", () => copy(current.url.split("?")[0] + "?dl"));
+$("d-copy").onclick = pick("dlg", () => copyLink(current));
 $("d-x").onclick = () => $("dlg").close();
 
 applyTheme(); applyZoom(); $("path").value = store.get("gist", defaultPath());
